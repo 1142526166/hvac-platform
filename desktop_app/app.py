@@ -48,14 +48,43 @@ def resource_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def log_path():
+def app_bundle_dir():
+    # 可写数据放在 EXE 所在目录（放在 D 盘时不写 C 盘）；源码运行时在脚本同目录
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _writable_dir(d):
     try:
-        base = os.environ.get("APPDATA") or os.path.expanduser("~")
-        d = os.path.join(base, "HVAC-Platform")
         os.makedirs(d, exist_ok=True)
-        return os.path.join(d, "app.log")
+        return os.access(d, os.W_OK)
     except Exception:
-        return os.path.join(os.path.expanduser("~"), "hvac-app.log")
+        return False
+
+
+def storage_dir():
+    # WebView2 网页数据（缓存/本地存储）目录，优先跟随 EXE 所在盘；不可写则回落到默认
+    d = os.path.join(app_bundle_dir(), "webview-data")
+    return d if _writable_dir(d) else None
+
+
+def log_path():
+    candidates = [os.path.join(app_bundle_dir(), "app.log")]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.append(os.path.join(appdata, "HVAC-Platform", "app.log"))
+    candidates.append(os.path.join(os.path.expanduser("~"), "hvac-app.log"))
+    for p in candidates:
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            test = p + ".write_test"
+            open(test, "w", encoding="utf-8").close()
+            os.remove(test)
+            return p
+        except Exception:
+            continue
+    return candidates[-1]
 
 
 def write_log(msg):
@@ -107,7 +136,7 @@ def main():
             js_api=bridge,
         )
         bridge.window = window
-        webview.start()
+        webview.start(storage_path=storage_dir())
     except Exception:
         write_log(traceback.format_exc())
         raise
