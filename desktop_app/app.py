@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 冰水群控平台 - 桌面壳
-- 启动本地静态服务器（随机端口），serve 打包进 exe 的 index.html
+- 启动本地静态服务器（随机端口，线程化），serve 打包进 exe 的 index.html
 - 用系统 WebView（Windows: Edge WebView2）打开窗口
 - 通过原生保存桥向磁盘落盘，绕开 WebView2 内 Blob 下载不弹框的问题
-- 不弹控制台
+- 不弹控制台；壳侧异常写入本地日志便于排查
 """
-import os, sys, threading, http.server, socketserver, random, time
-import base64
+import os, sys, threading, http.server, socketserver, random, time, base64, traceback
 import webview
 
 
@@ -49,12 +48,42 @@ def resource_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def log_path():
+    try:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        d = os.path.join(base, "HVAC-Platform")
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, "app.log")
+    except Exception:
+        return os.path.join(os.path.expanduser("~"), "hvac-app.log")
+
+
+def write_log(msg):
+    try:
+        with open(log_path(), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    """窗口化模式下没有控制台，避免请求日志写 stderr 造成阻塞。"""
+
+    def log_message(self, *args):
+        pass
+
+
+class _ThreadingServer(socketserver.ThreadingTCPServer):
+    # 每个本地请求独立线程，避免单个慢请求把后续页面资源请求一起排队
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def start_server():
     root = resource_dir()
     os.chdir(root)
     port = random.randint(18000, 25000)
-    handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a)
-    httpd = socketserver.TCPServer(("127.0.0.1", port), handler)
+    httpd = _ThreadingServer(("127.0.0.1", port), _QuietHandler)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     for _ in range(50):
@@ -68,16 +97,20 @@ def start_server():
 
 
 def main():
-    port = start_server()
-    bridge = Bridge()
-    window = webview.create_window(
-        "冰水系统能耗预测与参数化运行优化平台",
-        "http://127.0.0.1:%d/index.html" % port,
-        width=1440, height=900, min_size=(1100, 700),
-        js_api=bridge,
-    )
-    bridge.window = window
-    webview.start()
+    try:
+        port = start_server()
+        bridge = Bridge()
+        window = webview.create_window(
+            "冰水系统能耗预测与参数化运行优化平台",
+            "http://127.0.0.1:%d/index.html" % port,
+            width=1440, height=900, min_size=(1100, 700),
+            js_api=bridge,
+        )
+        bridge.window = window
+        webview.start()
+    except Exception:
+        write_log(traceback.format_exc())
+        raise
 
 
 if __name__ == "__main__":
