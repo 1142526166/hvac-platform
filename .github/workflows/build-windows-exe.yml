@@ -11,9 +11,6 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: cmd
     steps:
       - uses: actions/checkout@v4
 
@@ -26,15 +23,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r desktop_app/requirements.txt
 
-      - name: Copy index.html into app folder
-        run: copy index.html desktop_app\index.html
+      - name: Copy index.html and offline libs into app folder
+        run: |
+          copy index.html desktop_app\index.html
+          xcopy /E /I /Y libs desktop_app\libs
 
       - name: Build exe with PyInstaller
         working-directory: desktop_app
-        run: pyinstaller --noconfirm --clean --windowed --onefile --name HVAC-Platform --add-data "index.html;." app.py
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onefile ^
+            --name "HVAC-Platform" ^
+            --add-data "index.html;." ^
+            --add-data "libs;libs" ^
+            app.py
 
       - name: List artifacts
-        run: dir desktop_app\dist
+        run: |
+          dir desktop_app\dist
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
